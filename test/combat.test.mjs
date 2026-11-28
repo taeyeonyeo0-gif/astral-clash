@@ -1,0 +1,16 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Match } from '../src/game/engine.ts';
+import {ArenaSpace,preparePhysics} from '../src/game/space.ts';
+await preparePhysics();
+const tick=(m,s)=>{for(let i=0;i<Math.ceil(s*120);i++)m.step(1/120)};
+function duel(k=0){const m=new Match(k,(k+1)%3);m.space=new ArenaSpace();m.ai=false;m.fighters[1].x=m.fighters[0].x+65;return m}
+test('막기와 0.3초 패링은 피해를 막고 패링만 공격자를 중단한다',()=>{for(const delay of [0,.35]){const m=duel(),[p,e]=m.fighters;m.action(1,'block');tick(m,delay);m.action(0,'attack');tick(m,.22);assert.equal(e.hp,60);assert.equal(p.state,delay?'ATTACK':'HIT');assert(!p.buffer)}});
+test('각 전사의 강한 공격 및 궁극기 총 피해량과 재사용 제한',()=>{for(let k=0;k<3;k++)for(const action of ['heavy','ult']){const m=duel(k),[p,e]=m.fighters;assert(m.action(0,action));assert(!m.action(0,'dash'));tick(m,2);assert.equal(e.hp,action==='heavy'?53:45,`${k} ${action}`);assert(!m.action(0,action));tick(m,action==='heavy'?5:22);assert(m.action(0,action));assert.equal(p.hp,60)}});
+test('5연타 입력 버퍼가 5타에서 멈춘다',()=>{const m=duel();m.fighters[1].x=1000;let stages=[];m.action(0,'attack');for(let i=0;i<450;i++){const f=m.fighters[0];if(f.state==='ATTACK'){m.action(0,'attack');if(stages.at(-1)!==f.chain)stages.push(f.chain)}m.step(1/120)}assert.deepEqual(stages,[1,2,3,4,5]);assert.equal(m.fighters[0].state,'IDLE')});
+test('위 입력 직후 공격으로 세 전사 모두 띄우기를 할 수 있다',()=>{for(let k=0;k<3;k++){const m=duel(k),[p,e]=m.fighters;p.up=true;m.action(0,'jump');tick(m,.02);m.action(0,'attack');let peak=0;for(let i=0;i<155;i++){m.step(1/120);peak=Math.max(peak,e.y)}assert(peak>100);assert.equal(e.hp,58)}});
+test('검사의 올려베기를 점프로 추격해 공중에서 2타를 연결한다',()=>{const m=duel(),[p,e]=m.fighters;p.up=true;m.action(0,'attack');tick(m,.5);assert(e.y>40);p.up=false;assert(m.action(0,'jump'));assert(m.action(0,'attack'));tick(m,.25);assert(p.y>10&&e.y>10);assert.equal(e.hp,56);assert.equal(p.hits,2)});
+test('공중 재피격 횟수를 제한하고 착지 시 초기화한다',()=>{const m=duel(),[p,e]=m.fighters;e.y=100;for(let n=0;n<7;n++)m.hit(p,e,2);assert.equal(e.hp,54);tick(m,2);assert.equal(e.airHits,0);assert.equal(e.y,0)});
+test('대쉬는 높은 공격만 회피하며 교차 후 방향이 바뀐다',()=>{const m=duel(),[a,b]=m.fighters;m.action(0,'dash');b.chain=1;m.hit(b,a,2,false,'ATTACK');assert.equal(a.hp,60);tick(m,.35);assert.equal(a.face,-1);m.action(0,'dash');m.hit(b,a,7,false,'HEAVY_ATTACK');assert.equal(a.hp,53)});
+test('전투 불능 뒤 마무리 명중 시에만 종료한다. 실패·재시도·중복 입력',()=>{for(let k=0;k<3;k++){const m=duel(k),[a,b]=m.fighters;b.hp=1;m.hit(a,b,2);assert.equal(m.phase,'DOWNED');assert(!m.over);assert(!m.action(1,'dash'));m.hit(b,a,99);assert.equal(a.hp,60);tick(m,1);assert.equal(m.phase,'PUNISHING_AVAILABLE');a.x=80;b.x=1020;assert(m.action(0,'punish'));assert(!m.action(0,'punish'));tick(m,2.3);assert(!m.over);assert.equal(m.phase,'PUNISHING_AVAILABLE');a.x=b.x-63;m.action(0,'punish');tick(m,2.5);assert(m.over);assert.equal(a.state,'WIN');assert.equal(b.state,'LOSE');assert(!m.action(0,'ult'));const fresh=duel(k);assert.equal(fresh.phase,'FIGHTING');assert.equal(fresh.fighters[1].hp,60)}});
+test('컴퓨터도 거리 확보 후 마무리한다',()=>{const m=duel(2);m.ai=true;const [a,b]=m.fighters;m.hit(b,a,60);a.x=100;b.x=980;tick(m,10);assert(m.over);assert.equal(b.state,'WIN')});
